@@ -465,6 +465,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='fgtools media', description=__doc__.split('\n')[0])
     parser.add_argument('formats', nargs='*', help='names of formats, or `images`, `carousels` or `videos` for each '
                         'format of that kind; with --proof or --specimen, names of pages. The default is all.')
+    parser.add_argument('--layouts', choices=('generic', 'custom'), help='render only layouts supplied by fgtools or by this project')
     parser.add_argument('--canvas', help='one canvas; the default is each canvas of the format')
     parser.add_argument('--lattice', action='store_true', help='draw the lattice and the text area on each picture')
     parser.add_argument('--specimen', action='store_true', help='write the print specimen, one PDF of A4 pages')
@@ -498,6 +499,13 @@ def main(argv=None):
             print(f'canvas {name}  {canvas["width"]} x {canvas["height"]}  text area {grid["text"][2]} x '
                   f'{grid["text"][3]} modules  {canvas["use"]}')
         return
+    if args.layouts:
+        if args.proof or args.specimen:
+            parser.error('--layouts applies to marketing media')
+        todo = [item for item in todo if item[1]['own'] == (args.layouts == 'custom')]
+        if not todo:
+            print(f'No matching {args.layouts} media layouts.')
+            return
     if designbot() is None:
         raise SystemExit(f'`fgtools media` needs DesignBot, which is not installed. Install it with {INSTALL}.')
     if any(table['kind'] == 'video' for _, table, _, _ in todo) and shutil.which('ffmpeg') is None:

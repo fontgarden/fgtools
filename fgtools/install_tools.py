@@ -55,7 +55,7 @@ TOOLS = {
 CARGO_TOOLS = {
     'designbot': {
         'repository': 'https://github.com/eliheuer/designbot',
-        'commit': 'd723b6b891c9a9c7e5d79790738134bc2d0ce765',
+        'commit': '74447714fdf6f58ae7fc6b7a68ac1f9bbfc65c0f',
         'package': 'designbot-cli',
     },
 }
