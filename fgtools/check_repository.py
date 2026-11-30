@@ -66,6 +66,7 @@ OPTIONAL = [
     # The marketing media: the brand, the formats and one DesignBot script for each format
     # (`fgtools media`). The folder of a script is the kind of media that it makes.
     'documentation/media/brand.toml', 'documentation/media/formats.toml',
+    'documentation/media/x/animations/*.rs',
     'documentation/media/images/*.py', 'documentation/media/carousels/*.py', 'documentation/media/videos/*.py',
 ]
 

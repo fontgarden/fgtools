@@ -41,6 +41,9 @@ fn main() {
                 family = f[2].to_string();
                 axis = f[3] == "1";
             }
+            "caption-font" => {
+                renderer.as_mut().expect("canvas first").load_font(f[1]).expect("the proof caption font");
+            }
             "output" => output = f[1].to_string(),
             _ => {
                 let ctx = canvas.as_mut().expect("canvas first");
@@ -56,8 +59,10 @@ fn main() {
                         let part = |i: usize| f[i].parse::<u8>().expect("a color part");
                         ctx.background(Color::rgb(part(2), part(3), part(4)));
                     }
-                    "text" => {
-                        ctx.no_stroke().fill(color(&f[5..9])).font(&family).font_size(number(f[3]));
+                    "text" | "caption" => {
+                        // Metadata on the overview stays legible even when the font has no letters.
+                        let face = if f[0] == "caption" { "IBM Plex Mono" } else { &family };
+                        ctx.no_stroke().fill(color(&f[5..9])).font(face).font_size(number(f[3]));
                         ctx.text_align(TextAlign::Left).clear_font_variations().clear_font_features();
                         // The axis field is the weight, then each other axis as `tag=value`.
                         let mut values = f[4].split(',');

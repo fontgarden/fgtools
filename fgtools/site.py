@@ -2,8 +2,8 @@
 
     fgtools site
 
-It copies the print specimen, `output/proof/proof.pdf` and the renders of `output/media/` into
-`output/site/` and writes `output/site/index.html`, which links to both. The
+It copies the available proof suite, optional animations, print specimen and marketing media
+into `output/site/` and writes an index. Older projects can publish their single proof.pdf. The
 CI of a project publishes this folder on GitHub Pages, so that the README and
 other pages can show the pictures and no rendered file is tracked in Git.
 Run `make proof` and `make media` first. The command copies what exists.
@@ -14,7 +14,9 @@ import argparse
 import shutil
 from html import escape
 
-from fgtools import project
+from filelock import FileLock
+
+from fgtools import project, proofs
 from fgtools.media import FOLDERS
 
 PAGE = """<!doctype html>
@@ -43,9 +45,30 @@ def build(layout):
         shutil.rmtree(site)
     site.mkdir(parents=True)
     parts = []
-    proof = layout.root / 'output/proof/proof.pdf'
-    if proof.is_file():
-        shutil.copy(proof, site / 'proof.pdf')
+    name = str(layout.config.get('familyName') or layout.root.name)
+    folder = layout.root / 'output/proof'
+    legacy = folder / 'proof.pdf'
+    # Old projects publish one proof.pdf. A suite also has its own review page.
+    suite_index = folder / 'index.html'
+    # An older Makefile may still run only 'media --proof' after someone tried the new suite.
+    # Publish the most recent build and keep its print PDF at the existing URL.
+    if (suite_index.is_file() and (not legacy.is_file() or suite_index.stat().st_mtime_ns >= legacy.stat().st_mtime_ns)
+            and all((folder / filename).is_file() for filename, _ in proofs.BOOKS)):
+        with FileLock(str(folder / '.proofs.lock')):
+            target = site / 'proof'
+            target.mkdir()
+            for filename, _ in proofs.BOOKS:
+                shutil.copy(folder / filename, target / filename)
+            clips = proofs.animations(folder.parent)
+            for clip in clips:
+                (site / 'x').mkdir(exist_ok=True)
+                shutil.copy(clip, site / 'x' / clip.name)
+            proofs.write_index(target, name, clips)
+            shutil.copy(target / 'print-proof.pdf', site / 'proof.pdf')
+        parts.append(('proof/index.html', 'Print and Full proofs, with and without the grid'))
+    elif legacy.is_file():
+        shutil.copy(legacy, site / 'proof.pdf')
+    if (site / 'proof.pdf').is_file():
         parts.append(('proof.pdf', 'The print proof (PDF)'))
     media = layout.root / 'output/media'
     if (media / 'index.html').is_file():
@@ -58,7 +81,6 @@ def build(layout):
     for specimen in sorted((layout.root / 'output/specimen').glob('*.pdf')):
         shutil.copy(specimen, site / 'specimen.pdf')
         parts.insert(0, ('specimen.pdf', 'The print specimen (PDF)'))
-    name = layout.config.get('familyName') or layout.root.name
     links = '\n'.join(f'  <li><a href="{escape(path)}">{escape(text)}</a></li>' for path, text in parts)
     (site / 'index.html').write_text(PAGE.format(name=escape(str(name)), links=links))
     return parts

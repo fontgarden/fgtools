@@ -29,6 +29,8 @@ import math
 import unicodedata
 from pathlib import Path
 
+from fontTools.pens.basePen import BasePen
+
 DEFAULT_LAYOUT = {'unit': 8, 'module': 64, 'sizes': [32, 64, 128, 256, 512, 1024], 'label_size': 24}
 # Gray levels on the same binary steps as the grid, and one accent of the brand.
 PALETTE = {'ground': (32, 32, 32), 'grid': (64, 64, 64), 'secondary': (128, 128, 128), 'ink': (224, 224, 224),
@@ -71,6 +73,33 @@ def lattice(canvas, layout=None):
             'light': canvas.get('theme') == 'light', 'lattice': bool(canvas.get('lattice'))}
 
 
+class OutlinePen(BasePen):
+    """Convert the built glyph, including components and quadratic curves, to a Sheet path."""
+    def __init__(self, glyphs, scale, left, baseline):
+        super().__init__(glyphs)
+        self.commands = []
+        self.scale, self.left, self.baseline = scale, left, baseline
+
+    def add(self, command, *points):
+        coords = [(self.left + x * self.scale, self.baseline - y * self.scale) for x, y in points]
+        self.commands.append((command, *(coord for point in coords for coord in point)))
+
+    def _moveTo(self, point):
+        self.add('M', point)
+
+    def _lineTo(self, point):
+        self.add('L', point)
+
+    def _curveToOne(self, a, b, c):
+        self.add('C', a, b, c)
+
+    def _closePath(self):
+        self.add('Z')
+
+    def _endPath(self):
+        pass
+
+
 class Type:
     """The font of the project, measured with HarfBuzz."""
 
@@ -82,6 +111,7 @@ class Type:
         self.upm, self.cap, self.x_height, self.descender = upm, cap, x_height, descender   # parts of the em
         self.face = hb.Face(hb.Blob.from_file_path(str(path)))
         self.font = hb.Font(self.face)
+        self.axis_tags = {axis.tag for axis in self.face.axis_infos}
         self.characters = set(self.face.unicodes)
         self.cache = {}
         self.avoid = set()          # characters that no chosen word has, for example a draft glyph
@@ -103,12 +133,33 @@ class Type:
         """The axis values of a setting. The optical size is the size as it is written: a font
         with an optical size axis gets the design of each size, as in a browser. A font without
         the axis ignores the value."""
-        values = {'wght': weight} if self.high > self.low else {}
-        if size is not None:
+        values = {'wght': weight} if 'wght' in self.axis_tags else {}
+        if size is not None and 'opsz' in self.axis_tags:
             values['opsz'] = size * self.scale
-        if grade is not None:
+        if grade is not None and 'GRAD' in self.axis_tags:
             values['GRAD'] = grade
         return values
+
+    def shape(self, text, axes, features):
+        self.font.set_variations(axes)
+        buffer = self.hb.Buffer()
+        buffer.add_str(text)
+        buffer.guess_segment_properties()
+        self.hb.shape(self.font, buffer, {tag: True for tag in features})
+        return buffer
+
+    def text_path(self, text, origin, baseline, size, axes, features):
+        """Draw a single shaped run with the project's glyphs, including unencoded joining forms."""
+        buffer = self.shape(text, axes, features)
+        scale = size / self.upm
+        pen = OutlinePen(None, scale, origin, baseline)
+        for info, pos in zip(buffer.glyph_infos, buffer.glyph_positions):
+            pen.left = origin + pos.x_offset * scale
+            pen.baseline = baseline - pos.y_offset * scale
+            self.font.draw_glyph_with_pen(info.codepoint, pen)
+            origin += pos.x_advance * scale
+            baseline -= pos.y_advance * scale
+        return pen.commands
 
     def measure(self, text, weight=None, features=(), size=None, grade=None):
         """(advance, ink left, ink right) of a line of text, in parts of the em. The ink values are
@@ -118,12 +169,7 @@ class Type:
         axes = self.axes(weight, size, grade)
         key = (text, tuple(features), tuple(sorted((tag, round(value, 3)) for tag, value in axes.items())))
         if key not in self.cache:
-            hb = self.hb
-            self.font.set_variations(axes)
-            buffer = hb.Buffer()
-            buffer.add_str(text)
-            buffer.guess_segment_properties()
-            hb.shape(self.font, buffer, {tag: True for tag in features})
+            buffer = self.shape(text, axes, features)
             x, left, right = 0, math.inf, -math.inf
             for info, position in zip(buffer.glyph_infos, buffer.glyph_positions):
                 extents = self.font.get_glyph_extents(info.codepoint)
@@ -240,7 +286,7 @@ class Sheet:
         self.pages[-1]['items'].append(item)
 
     def text(self, text, col, row, size, weight=None, color='ink', optical=False, flush='left', drop=0,
-             features=(), free=False, grade=None):
+             features=(), free=False, grade=None, outline=False):
         """Set a line with its cap top on the row line (plus `drop` pixels) and its start on the
         column line. `optical` puts the ink, not the origin, on the column line. `flush='right'`
         ends the line at the column line. `grade` is a value of the grade axis. The optical size
@@ -267,8 +313,13 @@ class Sheet:
         if not free and (origin + left < self.x(0) - 1 or origin + right > self.x(self.cols) + 1
                          or top < self.y(0) - 1 or baseline > self.y(self.rows) + 1):
             self.fault(f'"{text[:20]}" at size {size:g} is outside the text area')
-        others = ''.join(f',{tag}={value:g}' for tag, value in type_.axes(weight, size, grade).items() if tag != 'wght')
-        self.add('text', origin, baseline, size, f'{weight:g}{others}', self.colors[color], ','.join(features), text)
+        axes = type_.axes(weight, size, grade)
+        if outline:
+            self.path(type_.text_path(text, origin, baseline, size, axes, features), color)
+        else:
+            others = ''.join(f',{tag}={value:g}' for tag, value in axes.items() if tag != 'wght')
+            self.add('text', origin, baseline, size, f'{weight:g}{others}' if others else weight,
+                     self.colors[color], ','.join(features), text)
         return advance
 
     def label(self, text, col, row, color='secondary', flush='left', drop=LABEL_DROP, free=False):
@@ -359,15 +410,19 @@ def plot(sheets, output, path):
     lines = [f'canvas\t{s(first.grid["width"])}\t{s(height)}',
              f'font\t{type_.path.resolve()}\t{type_.family}\t{int(type_.high > type_.low)}',
              f'output\t{Path(output).resolve()}']
+    if any(item[0] == 'caption' for sheet in sheets for page in sheet.pages for item in page['items']):
+        caption_font = Path(__file__).with_name('proof_fonts') / 'IBMPlexMono-Regular.ttf'
+        lines.append(f'caption-font\t{caption_font.resolve()}')
     for sheet in sheets:
         ground = '\t'.join(str(part) for part in sheet.colors['ground'][:3])
         for page in sheet.pages:
             lines.append(f'page\t{page["duration"]:.6f}\t{ground}')
             for item in page['items']:
                 kind = item[0]
-                if kind == 'text':
+                if kind in ('text', 'caption'):
                     _, x, baseline, size, weight, color, features, text = item
-                    lines.append(f'text\t{s(x)}\t{up(baseline)}\t{s(size)}\t{weight}\t{rgba(color)}\t{features}\t{text}')
+                    setting = weight if isinstance(weight, str) else f'{weight:g}'
+                    lines.append(f'{kind}\t{s(x)}\t{up(baseline)}\t{s(size)}\t{setting}\t{rgba(color)}\t{features}\t{text}')
                 elif kind == 'line':
                     _, x0, y0, x1, y1, weight, color = item
                     lines.append(f'line\t{s(x0)}\t{up(y0)}\t{s(x1)}\t{up(y1)}\t{s(weight)}\t{rgba(color)}')

@@ -133,6 +133,7 @@ runs one module, so `python -m fgtools.status --print` is the same as
 | `fgtools.check_repository` | `check-repository` |
 | `fgtools.render_glyphs` | `render` |
 | `fgtools.measure_picture` | `measure-picture` |
+| `fgtools.proofs` | `proofs` |
 | `fgtools.site` | `site` |
 | `fgtools.media` | `media` |
 | `fgtools.media_layout` | the lattice, the typesetter and the checks of `media` |
@@ -265,6 +266,17 @@ spacing, kerning, diacritics, the weight axis, the short lines of
 `sources/proof-samples.toml` and the tables of the Arabic script. Its pages
 are the scripts of `fgtools/media_formats/proofs/`, the same for every font.
 The command needs `designbot`, and `ffmpeg` for video.
+
+`fgtools proofs` writes a review index and four A4 landscape PDFs in
+`output/proof/`. Print shows a family overview and reading samples the font
+can set. Full uses a dark background and adds diagnostic pages. Each has a
+second edition with the red layout grid. A starter with only spaces shows
+its built .notdef outline and metrics. The overview identifies the family
+with captions in the bundled OFL IBM Plex Mono.
+`fgtools proofs spacing kerning` limits the extra diagnostics to the named
+pages. The index opens directly from disk and includes any MP4s already in
+`output/x/`. `fgtools site` collects it with the PDFs, animations, specimen
+and media for publication.
 
 A name after the command selects a part: a format, a kind of format
 (`images`, `carousels` or `videos`), or with `--proof` or `--specimen` a

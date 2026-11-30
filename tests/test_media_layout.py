@@ -148,6 +148,15 @@ class Plot(unittest.TestCase):
         self.assertEqual(lines[4], 'line\t92\t988\t988\t988\t2\t64\t64\t64\t255')
         self.assertEqual(lines[5], 'text\t92\t876\t64\t400\t224\t224\t224\t255\t\tAB')
 
+    def test_simple_fonts_keep_numeric_weights_for_project_layouts(self):
+        sheet = sheet_on('square')
+        sheet.page()
+        sheet.text('AB', 0, 1, 64, 400)
+        self.assertEqual(sheet.pages[0]['items'][0][4], 400)
+        sheet.type.axis_tags = {'wght', 'opsz'}
+        sheet.text('AB', 0, 1, 64, 500)
+        self.assertEqual(sheet.pages[0]['items'][1][4], '500,opsz=64')
+
     def test_the_print_page_is_written_at_half_size_with_dark_ink_on_a_light_ground(self):
         sheet = sheet_on('page')
         sheet.page()
@@ -227,6 +236,35 @@ class Proof(unittest.TestCase):
 
     def test_the_proof_of_a_font_with_four_letters_has_no_fault(self):
         self.assertIn('character-set', self.pages('HOno'))
+
+    def test_unencoded_joiner_uses_the_project_glyph_outline(self):
+        sheet = sheet_on('page', 'ب ')
+        sheet.page()
+        sheet.text('ب\u200d', 1, 2, 32, outline=True)
+        self.assertEqual(sheet.faults, [])
+        kind, _, _, commands = sheet.pages[0]['items'][0]
+        self.assertEqual(kind, 'path')
+        # The fixture glyph is a box 400 units wide at 1000 upm.
+        xs = [command[1] for command in commands if command[0] != 'Z']
+        self.assertAlmostEqual(min(xs), sheet.x(1) + 0.05 * 32)
+        self.assertAlmostEqual(max(xs) - min(xs), 0.4 * 32)
+
+    def test_arabic_mark_table_pages_all_marks_and_insets_shaped_ink(self):
+        marks = ('َ', 'ُ', 'ِ', 'ْ', 'ّ', 'ً', 'ٌ', 'ٍ', 'َّ', 'ِّ')
+        job = self.job('سًٌٍَُِّْ ')
+        table = {'script': media.DEFAULTS / 'proofs' / 'arabic-marks.py'}
+        canvas = {**media.canvases()['page'], 'width': 880}
+        sheet, _ = media.compose(table, job, canvas, {}, {}, 'arabic-marks')
+        self.assertEqual(sheet.faults, [])
+        self.assertGreater(len(sheet.pages), 1)
+        shown = []
+        for page in sheet.pages:
+            cells = [item for item in page['items'] if item[0] == 'text' and item[3] == 64]
+            shown.extend(item[-1] for item in cells)
+            first = cells[0]
+            ink_left = job.type.measure(first[-1], size=64)[1] * 64
+            self.assertAlmostEqual(first[1] + ink_left, sheet.x(0) + sheet.grid['unit'])
+        self.assertEqual(shown, ['س' + mark for mark in marks])
 
     def test_the_print_page_has_the_size_of_8_points(self):
         self.assertIn(16, media_layout.lattice(media.canvases()['page'])['sizes'])

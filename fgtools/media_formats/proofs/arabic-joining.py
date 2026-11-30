@@ -30,4 +30,6 @@ def draw(sheet, job):
             sheet.rule(row, left, left + BLOCK - 1)
             for place, form in enumerate(forms):
                 if form:
-                    sheet.text(form, left + 0.5 + place * 1.5, row, SIZE, drop=16)
+                    # A joiner need not be encoded in the font. Shape these cells here
+                    # so the plotter cannot switch the cluster to a system font.
+                    sheet.text(form, left + 0.5 + place * 1.5, row, SIZE, drop=16, outline=JOINER in form)

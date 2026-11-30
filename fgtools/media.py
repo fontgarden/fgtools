@@ -253,10 +253,10 @@ def brand_colors(brand):
     return colors
 
 
-def compose(table, job, canvas, units, colors, name, show_lattice=False):
+def compose(table, job, canvas, units, colors, name, show_lattice=False, *, sheet_class=media_layout.Sheet):
     """(sheet, reason): the drawing of a format on a canvas, or the reason that it cannot be drawn."""
     grid = media_layout.lattice(canvas, units)
-    sheet = media_layout.Sheet(grid, job.type, colors, name)
+    sheet = sheet_class(grid, job.type, colors, name)
     spec = importlib.util.spec_from_file_location(f'fgtools_media_{name.replace("-", "_")}', table['script'])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -280,14 +280,14 @@ def compose(table, job, canvas, units, colors, name, show_lattice=False):
     return sheet, None
 
 
-def run_plotter(layout, sheets, output):
+def run_plotter(layout, sheets, output, *, plot_folder=None):
     """Write the plot file of the sheets and let DesignBot draw it."""
     build = layout.root / 'output/media/.build'
     build.mkdir(parents=True, exist_ok=True)
     plotter = build / 'plotter.rs'
     if not plotter.is_file() or plotter.read_text() != PLOTTER.read_text():   # compiled once for each project
         plotter.write_text(PLOTTER.read_text())
-    plot_file = build / f'{output.stem}.{output.suffix[1:]}.plot'
+    plot_file = (plot_folder or build) / f'{output.stem}.{output.suffix[1:]}.plot'
     media_layout.plot(sheets, output, plot_file)
     result = subprocess.run([designbot(), str(plotter), '--output', str(output), '--', f'plot={plot_file}'],
                             cwd=layout.root, capture_output=True, text=True)
@@ -450,6 +450,9 @@ def book(layout, brand, job, units, colors, names, title, output):
     if faults:
         raise SystemExit(f'The {title} has faults and is not written:\n  ' + '\n  '.join(faults))
     if not sheets:
+        if title == 'specimen' and names == SPECIMEN:
+            print('Specimen skipped: the font cannot set any of its marketing layouts yet.')
+            return
         raise SystemExit('No format can be drawn yet.')
     output = layout.root / output
     output.parent.mkdir(parents=True, exist_ok=True)
