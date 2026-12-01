@@ -116,6 +116,20 @@ assets = ["proof/browser"]
         self.assertNotIn('Unbuilt', html)
         self.assertIn('href="proof/standard/print-proof.pdf"', html)
 
+    def test_legacy_gallery_retains_its_linked_lattice_and_safe_area_assets(self):
+        self.write('media/index.html', b'<video src="videos/weight/a%20b_lattice.mp4"></video>'
+                                       b'<img src="images/poster/a_safe-areas.png">')
+        files = ('media/videos/weight/a b_lattice.mp4', 'media/images/poster/a_safe-areas.png')
+        for name in files:
+            self.write(name)
+        self.write('media/images/poster/draft_safe-areas.png')
+        site.build(self.layout)
+        site_root = self.output / 'site'
+        for name in files:
+            self.assertTrue((site_root / name).is_file())
+        self.assertFalse((site_root / 'media/images/poster/draft_safe-areas.png').exists())
+        self.assertNotIn('_lattice', (site_root / 'index.html').read_text())
+
     def test_invalid_configuration_leaves_previous_site_in_place(self):
         self.write('media/index.html')
         self.write('x/legacy.mp4')

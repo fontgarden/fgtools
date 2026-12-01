@@ -2,15 +2,31 @@
 from __future__ import annotations
 
 import argparse
+from html.parser import HTMLParser
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
 
 from filelock import FileLock
 
 from fgtools import project, proofs, review_index
 from fgtools.media import FOLDERS
 from fgtools.review_media import available
+
+
+class GalleryLinks(HTMLParser):
+    """Legacy galleries may expose a lattice or safe-area edition by its own URL."""
+    def __init__(self):
+        super().__init__()
+        self.paths = set()
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key in ('href', 'src') and value:
+                path = urlsplit(value)
+                if not path.scheme and not path.netloc:
+                    self.paths.add(Path(unquote(path.path)).as_posix())
 
 
 def copy_artifact(output, site, relative):
@@ -64,7 +80,9 @@ def collect(layout, output, site, standard_dir, sections):
         parts.append(('index.html#x-animations', 'X animations'))
 
     media = output / 'media'
+    gallery = GalleryLinks()
     if available(media / 'index.html', output):
+        gallery.feed((media / 'index.html').read_text(encoding='utf-8'))
         copy_artifact(output, site, 'media/index.html')
         parts.append(('media/', 'The marketing media gallery'))
     for folder_name in FOLDERS:
@@ -73,8 +91,10 @@ def collect(layout, output, site, standard_dir, sections):
         for file in source.rglob('*'):
             if any(part.startswith('.') for part in file.relative_to(source).parts):
                 continue
-            if '_safe-areas' not in file.stem and '_lattice' not in file.stem and available(file, output):
-                copy_artifact(output, site, file.relative_to(output))
+            debug = '_safe-areas' in file.stem or '_lattice' in file.stem
+            if not debug or file.relative_to(media).as_posix() in gallery.paths:
+                if available(file, output):
+                    copy_artifact(output, site, file.relative_to(output))
 
     for specimen in sorted((output / 'specimen').glob('*.pdf')):
         if available(specimen, output):
