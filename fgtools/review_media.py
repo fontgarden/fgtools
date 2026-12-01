@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
-from fgtools import media, proofs
+from fgtools import media
+from fgtools.media_provenance import Inputs
 
 
 @dataclass
@@ -15,10 +16,12 @@ class Variant:
     canvas: str
     alt: str
     files: list[Path]
+    record: dict
+    status: str = ''
 
 
 def title(name):
-    return name.replace('-', ' ').replace('_', ' ').capitalize()
+    return ' '.join(word[:1].upper() + word[1:] for word in name.replace('-', ' ').replace('_', ' ').split())
 
 
 def available(path, root):
@@ -57,7 +60,7 @@ def read_variant(record_path, root, kind):
     expected = {'.png', '.pdf'} if kind == 'carousel' else {'.' + media.EXTENSION[kind]}
     if extensions != expected:
         return None
-    return Variant(canvas, str(record.get('alt') or ''), files)
+    return Variant(canvas, str(record.get('alt') or ''), files, record)
 
 
 def url(path):
@@ -73,7 +76,7 @@ def player(path, label):
             f'src="{url(path)}" aria-label="{escape(label)}"></video>')
 
 
-def format_group(name, kind, variants):
+def format_group(name, kind, variants, missing, override=False):
     heading = title(name)
     # A wide animation and a square still remain readable in a narrow column.
     preferred = 'landscape' if kind == 'video' else 'square'
@@ -102,31 +105,78 @@ def format_group(name, kind, variants):
         else:
             item = ' '.join(link(path, f'{canvas} {i}', f'{heading}, {canvas}, part {i}')
                             for i, path in enumerate(variant.files, 1))
-        items.append(f'<li>{item}</li>')
+        items.append(f'<li>{item} <small>{variant.status}</small></li>')
+    items += [f'<li>{escape(title(canvas))} <small>Missing</small></li>' for canvas in missing]
+    if override:
+        heading += ' (Family Override)'
     return (f'<article class="media-format"><h3>{escape(heading)}</h3>{visual}'
             f'<ul class="media-variants">{"".join(items)}</ul></article>')
 
 
-def media_sections(root):
+def status(variant, table, canvas, inputs):
+    if not table or canvas is None:
+        return 'Retired'
+    saved = variant.record
+    if not saved.get('fingerprint') or not inputs.common['font_sha256']:
+        return 'Unverified preview'
+    stored_inputs = saved.get('inputs')
+    if not isinstance(stored_inputs, dict):
+        return 'Unverified preview'
+    outlines = stored_inputs.get('outlines', {})
+    if not isinstance(outlines, dict) or not all(isinstance(c, str) and len(c) == 1 for c in outlines):
+        return 'Unverified preview'
+    current = inputs.record(table, canvas, outlines)
+    return 'Current' if current['fingerprint'] == saved['fingerprint'] else 'Older preview'
+
+
+def media_sections(layout, root):
+    from fgtools.external_media import film_groups
     root = Path(root).resolve()
+    brand = media.load_brand(layout)
+    inputs = Inputs(layout, brand)
+    catalog = brand['format']
+    canvases = media.canvases()
     sections = []
     has_media = False
-    titles = {'images': 'Images', 'carousels': 'Carousels', 'videos': 'Marketing animations'}
+    family = str(layout.config.get('familyName') or layout.root.name)
+    titles = {'images': 'Images', 'carousels': 'Carousels', 'videos': 'Marketing Animations'}
     for folder, kind in media.FOLDERS.items():
         by_format = defaultdict(list)
         for record in sorted((root / 'media' / folder).glob('*/*.json')):
             variant = read_variant(record, root, kind)
             if variant:
                 by_format[record.parent.name].append(variant)
-        groups = [format_group(name, kind, variants) for name, variants in by_format.items()]
-        has_media |= bool(groups)
+        has_media |= bool(by_format)
+        configured = {name: table for name, table in catalog.items() if table['folder'] == folder}
+        groups, pending = defaultdict(list), defaultdict(list)
+        for name in sorted(by_format.keys() | configured.keys()):
+            table = configured.get(name)
+            variants = by_format.get(name, [])
+            owner = 'Archive' if not table else (family if table['own'] else 'Font.Garden')
+            expected = table.get('canvases', []) if table else []
+            for variant in variants:
+                canvas = canvases.get(variant.canvas) if variant.canvas in expected else None
+                variant.status = status(variant, table, canvas, inputs)
+            missing = [canvas for canvas in expected if all(v.canvas != canvas for v in variants)]
+            if variants:
+                groups[owner].append(format_group(name, kind, variants, missing,
+                                                   table is not None and table['origin'] == 'override'))
+            elif missing:
+                sizes = ', '.join(escape(title(c)) for c in missing)
+                pending[owner].append(f'<li>{escape(title(name))} · {sizes}</li>')
         if kind == 'video':
-            clips = [path.relative_to(root) for path in proofs.animations(root) if available(path, root)]
-            if clips:
-                links = ''.join(f'<li>{link(clip, title(clip.stem), clip.stem)}</li>' for clip in clips)
-                groups.append('<article class="media-format" id="x-animations"><h3>X animations</h3>'
-                              + player(clips[0], clips[0].stem)
-                              + f'<ul class="media-variants">{links}</ul></article>')
-        if groups:
-            sections.append(f'<section class="media-section"><h2>{titles[folder]}</h2>{"".join(groups)}</section>')
+            groups[family].extend(film_groups(layout, root))
+        parts = []
+        for owner in dict.fromkeys(('Font.Garden', family, 'Archive')):
+            entries = list(groups[owner])
+            if pending[owner]:
+                entries.append(f'<details><summary>Missing formats ({len(pending[owner])})</summary>'
+                               + f'<ul>{"".join(pending[owner])}</ul></details>')
+            if entries:
+                category = 'Animations' if kind == 'video' else titles[folder]
+                label = 'Archived formats' if owner == 'Archive' else f'{owner} {category}'
+                parts.append(f'<section aria-label="{escape(label)}"><p><strong>{escape(label)}</strong></p>'
+                             + ''.join(entries) + '</section>')
+        body = ''.join(parts) or '<p>No files available.</p>'
+        sections.append(f'<section class="media-section"><h2>{titles[folder]}</h2>{body}</section>')
     return ''.join(sections), has_media

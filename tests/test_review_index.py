@@ -1,4 +1,5 @@
 """One index serves a partial render, a complete family and a packaged site."""
+import re
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,13 +37,13 @@ class ReviewIndex(TestCase):
     def test_incremental_index_never_renders_and_preserves_cached_assets(self):
         with mock.patch.object(media, 'designbot', side_effect=AssertionError('rendered')):
             page = review_index.build(self.layout)
-            self.assertIn('Build the first collection', page.read_text())
+            self.assertEqual(re.findall(r'<h2>(.*?)</h2>', page.read_text()), ['Standard Proofs', 'Family Proofs', 'Browser Proofs', 'Specimen', 'Images', 'Carousels', 'Marketing Animations'])
             font = self.root / 'fonts/variable/Test Family[wght].ttf'
             font.parent.mkdir(parents=True)
             font.write_bytes(b'variable')
             pdf = self.write('proof/print-proof.pdf')
             page = review_index.build(self.layout)
-            self.assertIn('Test Family proofs &amp; media', page.read_text())
+            self.assertIn('Test Family Proofs &amp; Media', page.read_text())
             self.assertIn('review-fonts/Test%20Family%5Bwght%5D.ttf', page.read_text())
             self.assertNotIn('full-proof.pdf', page.read_text())
             copy = self.output / 'review-fonts' / font.name
@@ -94,7 +95,7 @@ assets = ["proof/browser"]
 ''')
         self.write('proof/print-proof.pdf', b'family')
         self.write('proof/proof.pdf', b'family legacy')
-        self.assertNotIn('Standard proofs', review_index.build(self.layout).read_text())
+        self.assertIn('Standard Proofs', review_index.build(self.layout).read_text())
         site.build(self.layout)
         self.assertFalse((self.output / 'site/proof.pdf').exists())
         self.write('proof/standard/print-proof.pdf', b'standard')
@@ -110,11 +111,37 @@ assets = ["proof/browser"]
         self.assertEqual((target / 'proof.pdf').read_bytes(), b'standard')
         self.assertEqual((target / 'proof/print-proof.pdf').read_bytes(), b'family')
         self.assertTrue((target / 'proof/browser/portrait.png').exists())
-        self.assertIn('Family &amp; browser', html)
+        self.assertIn('Family Proofs', html)
         self.assertIn('Width &amp; weight', html)
         self.assertEqual(html.count('href="specimen/custom.pdf"'), 1)
         self.assertNotIn('Unbuilt', html)
         self.assertIn('href="proof/standard/print-proof.pdf"', html)
+
+    def test_registered_family_film_preserves_legacy_urls_and_tracks_inputs(self):
+        from fgtools.external_media import record_edition
+        self.configure('''[review.animations.family-001]
+title = "Family 001"
+inputs = ["sources/film.rs"]
+[review.animations.family-001.editions]
+"x/wide.mp4" = "Wide"
+"media/preview.mp4" = "Preview"
+''')
+        self.write('x/wide.mp4')
+        self.write('media/preview.mp4')
+        source = self.layout.root / 'sources/film.rs'
+        source.parent.mkdir(exist_ok=True)
+        source.write_text('first cut')
+        record_edition(self.layout, 'x/wide.mp4')
+        html = review_index.build(self.layout).read_text()
+        self.assertIn('href="x/wide.mp4"', html)
+        self.assertIn('Wide</a> · Current', html)
+        self.assertIn('Preview</a> · Unverified preview', html)
+        self.assertIn('id="x-animations"', html)
+        site.build(self.layout)
+        self.assertEqual(html, (self.output / 'site/index.html').read_text())
+        self.assertTrue((self.output / 'site/media/preview.mp4').is_file())
+        source.write_text('second cut')
+        self.assertIn('Wide</a> · Older preview', review_index.build(self.layout).read_text())
 
     def test_legacy_gallery_retains_its_linked_lattice_and_safe_area_assets(self):
         self.write('media/index.html', b'<video src="videos/weight/a%20b_lattice.mp4"></video>'

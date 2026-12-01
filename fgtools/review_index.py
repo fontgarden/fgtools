@@ -140,7 +140,7 @@ def section_html(root, section):
     items = ''.join(f'<li><a href="{quote(name)}">{escape(label)}</a></li>'
                     for name, label in section.links.items() if available(root / name, root))
     if not items:
-        return ''
+        items = '<li>No files available.</li>'
     description = f'<p>{escape(section.description)}</p>' if section.description else ''
     return f'<section><h2>{escape(section.title)}</h2>{description}<ul>{items}</ul></section>'
 
@@ -170,29 +170,42 @@ def write_pages(layout, root, standard_dir, sections):
     legacy = 'proof/proof.pdf'
     if standard_dir == Path('proof') and legacy_is_current(root / legacy, editions, root):
         standard[legacy] = 'Legacy Print Proof' if any(p.is_file() for p in editions) else 'Print Proof'
-    collections = [Section('Standard proofs', 'Font.Garden editions for comparing families.', standard), *sections]
+    family_links, browser_links, specimen_links = {}, {}, {}
+    for section in sections:
+        for name, label in section.links.items():
+            path = Path(name)
+            if path.parts[0] == 'specimen':
+                specimen_links[name] = label
+            elif path.suffix.lower() in ('.html', '.htm'):
+                browser_links[name] = label
+            else:
+                family_links[name] = label
+    for report in sorted((root / 'diff').glob('*/diffenator.html')):
+        browser_links.setdefault(report.relative_to(root).as_posix(), f'Diffenator3 · {report.parent.name}')
     specimens = sorted((root / 'specimen').glob('*.pdf'))
     if not specimens and (root / 'specimen.pdf').is_file():
         specimens = [root / 'specimen.pdf']
-    declared = {name for section in sections for name in section.links}
-    specimen_links = {p.relative_to(root).as_posix(): 'Print specimen' if len(specimens) == 1 else p.stem
-                      for p in specimens if p.relative_to(root).as_posix() not in declared}
-    collections.append(Section('Specimen', '', specimen_links))
-
-    media_html, has_media = media_sections(root)
-    if not has_media:
-        # Older media bundles have their own HTML gallery and no per-canvas records.
-        collections.append(Section('Marketing media', '', {'media/index.html': 'Media gallery'}))
+    for path in specimens:
+        specimen_links.setdefault(path.relative_to(root).as_posix(), 'Print Specimen' if len(specimens) == 1 else path.stem)
+    collections = [
+        Section('Standard Proofs', 'Font.Garden editions for comparing families.', standard),
+        Section('Family Proofs', 'Proofs specific to this family.', family_links),
+        Section('Browser Proofs', 'Interactive specimens and saved comparisons.', browser_links),
+        Section('Specimen', '', specimen_links),
+    ]
+    media_html, has_media = media_sections(layout, root)
+    gallery = ''
+    if not has_media and available(root / 'media/index.html', root):
+        gallery = '<p><a href="media/index.html">Media gallery</a></p>'
     proof_html = ''.join(section_html(root, section) for section in collections)
     content = ''
     if proof_html:
         content += f'<nav class="collections" aria-label="Proofs">{proof_html}</nav>'
     if media_html:
         content += f'<div class="collections">{media_html}</div>'
-    if not content:
-        content = '<p>Build the first collection with <code>make proofs</code> or <code>make media</code>.</p>'
+    content += gallery
 
-    title = escape(family) + ' proofs &amp; media'
+    title = escape(family) + ' Proofs &amp; Media'
     face = ''
     relative = heading_font(layout, output, root)
     if relative:
@@ -222,5 +235,11 @@ def build(layout):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='fgtools index', description=__doc__)
-    parser.parse_args(argv)
-    project.show(build(project.load()))
+    parser.add_argument('--record-animation', action='append', default=[], metavar='OUTPUT-PATH',
+                        help='record inputs for a freshly encoded external family animation')
+    args = parser.parse_args(argv)
+    layout = project.load()
+    from fgtools.external_media import record_edition
+    for path in args.record_animation:
+        record_edition(layout, path)
+    project.show(build(layout))

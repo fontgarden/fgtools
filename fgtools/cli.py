@@ -48,7 +48,7 @@ COMMANDS = {
     'media': ('media', [], 'Render the marketing media of the project with DesignBot: images, carousels and video'),
     'proofs': ('proofs', [], 'Render the Print and Full proof PDFs and their review index'),
     'index': ('review_index', [], 'Index the proofs and media already on disk'),
-    'workflow-status': ('workflow_status', [], 'Compare project tool pins with the template'),
+    'workflow-status': ('workflow_status', [], 'Verify project pins, installed revisions and media catalogs'),
     'site': ('site', [], 'Package the proof and media index and its assets in output/site/'),
     'check-repository': ('check_repository', [], 'Check the file layout and the references of the documents'),
     'diff': ('diff', [], 'Compare two builds with diffenator3'),

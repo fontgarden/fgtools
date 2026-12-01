@@ -98,7 +98,7 @@ be the top level of its Git repository.
 | `fgtools proofs [PAGES ...]` | Render the four standard Print and Full editions. |
 | `fgtools index` | Refresh the local proof and media index from existing renders. |
 | `fgtools site` | Collect the available proofs, specimens and media into a portable `output/site/` with the same index. |
-| `fgtools workflow-status --template PATH [PROJECT ...]` | Compare project tool pins with the template and report which projects need an update. |
+| `fgtools workflow-status --template PATH [PROJECT ...]` | Verify each project’s pins, installed Git revision, and registered media catalog against the template. |
 | `fgtools measure-picture PICTURE [--text CHARACTERS]` | Measure the glyphs in a picture of one line of text, for example a screenshot of another font: width, top, bottom and strokes of each glyph, in cap heights and H stems when the text has an H. |
 | `fgtools edit GLYPH [--master NAME] set-coordinate \| set-sidebearings \| copy` | Change a glyph with a calculated operation: move an edge to a coordinate, set the sidebearings, or copy a donor with a mirror. A second run changes nothing. It marks the glyph purple and refuses a green glyph. |
 | `fgtools check-repository` | Check that every tracked file has a place in the layout of a Font.Garden project, that no file is larger than 500 KB, and that no document names a file or a `make` target that does not exist. |

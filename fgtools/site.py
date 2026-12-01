@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from filelock import FileLock
 
 from fgtools import project, proofs, review_index
+from fgtools.external_media import films
 from fgtools.media import FOLDERS
 from fgtools.review_media import available
 
@@ -79,6 +80,11 @@ def collect(layout, output, site, standard_dir, sections):
     if clips:
         parts.append(('index.html#x-animations', 'X animations'))
 
+    for film in films(layout):
+        for path in film.editions:
+            copy_artifact(output, site, path)
+            copy_artifact(output, site, path.with_suffix('.mp4.json'))
+
     media = output / 'media'
     gallery = GalleryLinks()
     if available(media / 'index.html', output):
@@ -102,6 +108,8 @@ def collect(layout, output, site, standard_dir, sections):
             shutil.copy2(specimen, site / 'specimen.pdf')
     if (site / 'specimen.pdf').is_file():
         parts.insert(0, ('specimen.pdf', 'The print specimen (PDF)'))
+    for report in sorted((output / 'diff').glob('*/diffenator.html')):
+        copy_artifact(output, site, report.parent.relative_to(output))
     for section in sections:
         for name in (*section.links, *section.assets):
             copy_artifact(output, site, name)
@@ -118,7 +126,8 @@ def build(layout):
     with FileLock(str(output / '.site.lock')), TemporaryDirectory(dir=output) as temporary:
         staging = Path(temporary) / 'site'
         staging.mkdir()
-        parts = collect(layout, output, staging, standard_dir, sections)
+        with FileLock(str(output / '.review-index.lock')):
+            parts = collect(layout, output, staging, standard_dir, sections)
         target = output / 'site'
         previous = Path(temporary) / 'previous'
         if target.exists():

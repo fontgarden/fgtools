@@ -17,6 +17,20 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install .
+      - name: Verify installed media assets
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -I - <<'PYTHON'
+          from pathlib import Path
+          from types import SimpleNamespace
+          from fgtools import media
+          formats = media.load_brand(SimpleNamespace(root=Path.cwd()))['format']
+          for number in range(1, 8):
+              assert formats[f'{number:03}']['kind'] == 'video'
+          assert 'portrait' in media.canvases()
+          for path in (media.WORDS, media.PLOTTER, media.HERE / 'proof_fonts/IBMPlexMono-Regular.ttf'):
+              assert path.is_file(), path
+          PYTHON
       - name: Install the fontconfig headers that DesignBot needs to compile
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev pkg-config
       - run: fgtools install-tools

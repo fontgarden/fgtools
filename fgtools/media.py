@@ -50,6 +50,7 @@ commit, and `ffmpeg` for video.
 from __future__ import annotations
 
 import argparse
+from copy import copy
 import importlib.util
 import json
 import re
@@ -59,6 +60,9 @@ import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+
+from filelock import FileLock
 
 from fgtools import media_layout, project
 
@@ -113,7 +117,15 @@ def load_brand(layout):
     brand = tomllib.loads((folder / 'brand.toml').read_text()) if (folder / 'brand.toml').is_file() else {}
     formats = tomllib.loads((DEFAULTS / 'formats.toml').read_text())
     own = tomllib.loads((folder / 'formats.toml').read_text()) if (folder / 'formats.toml').is_file() else {}
+    shared = set(formats)
     for name, table in own.items():
+        if not name or name in ('.', '..') or Path(name).name != name:
+            raise SystemExit(f'Invalid media format ID {name!r}. Use a filename without directories.')
+        base = table.get('based_on')
+        if base and (base not in shared or name in shared):
+            raise SystemExit(f'{name}: based_on must name a shared format with a different ID.')
+        if base:
+            formats[name] = {**formats[base], **own.get(base, {})}
         formats.setdefault(name, {}).update(table)
     for name, table in formats.items():
         found = find_script(folder, name) or find_script(DEFAULTS, name)
@@ -123,6 +135,7 @@ def load_brand(layout):
         table['folder'], table['script'] = found
         table['kind'] = FOLDERS[found[0]]
         table['own'] = folder in found[1].parents
+        table['origin'] = ('override' if name in shared else 'family') if table['own'] else 'shared'
     scripts = {path.stem for kind_folder in FOLDERS for path in (folder / kind_folder).glob('*.py')}
     for name in sorted(scripts - set(formats)):
         print(f'{name}.py has no table in formats.toml and is not rendered.', file=sys.stderr)
@@ -130,15 +143,19 @@ def load_brand(layout):
     return brand
 
 
+def built_font(layout):
+    folder = getattr(layout, 'fonts', layout.root / 'fonts')
+    candidates = sorted((folder / 'variable').glob('*.ttf')) or sorted((folder / 'ttf').glob('*.ttf'))
+    return candidates[0] if candidates else None
+
+
 def font_type(layout):
     """(Type, facts) of the built font of the project: the font to measure and draw with, and the
     facts that the pictures state."""
     from fontTools.ttLib import TTFont
-    variable = sorted((layout.fonts / 'variable').glob('*.ttf'))
-    static = sorted((layout.fonts / 'ttf').glob('*.ttf'))
-    if not variable and not static:
+    path = built_font(layout)
+    if not path:
         raise SystemExit('No built fonts. Run `make build` first.')
-    path = (variable or static)[0]
     with TTFont(path, lazy=True) as font:
         upm, os2 = font['head'].unitsPerEm, font['OS/2']
         low = high = float(os2.usWeightClass)
@@ -260,6 +277,16 @@ def compose(table, job, canvas, units, colors, name, show_lattice=False, *, shee
     spec = importlib.util.spec_from_file_location(f'fgtools_media_{name.replace("-", "_")}', table['script'])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    job = copy(job)
+    job.format = table
+    sheet.outline_chars = set()
+    if hasattr(job, 'outline'):
+        get_outline = job.outline
+
+        def observed_outline(char):
+            sheet.outline_chars.add(char)
+            return get_outline(char)
+        job.outline = observed_outline
     reason = module.draw(sheet, job)
     if reason or not sheet.pages:
         return None, reason or 'the format drew nothing'
@@ -306,32 +333,38 @@ def add_silence(path):
     silent.replace(path)
 
 
-def render(layout, name, table, canvas_name, canvas, sheet, family, suffix=''):
-    """Write one drawing. Returns the list of the files written."""
+def render(layout, name, table, canvas_name, canvas, sheet, family, provenance, suffix=''):
+    """Encode to staging first. A failed plot or encode leaves the last successful edition intact."""
     kind = table['kind']
     folder = layout.root / 'output/media' / table['folder'] / name
     folder.mkdir(parents=True, exist_ok=True)
     stem = f'{slug(family)}_{name}_{canvas_name}{suffix}'
-    written = []
-    for extension in [EXTENSION[kind]] + (['pdf'] if kind == 'carousel' else []):
-        output = folder / f'{stem}.{extension}'
-        output.unlink(missing_ok=True)
-        for old in folder.glob(f'{stem}_[0-9][0-9][0-9][0-9].{extension}'):
-            old.unlink()
-        result = run_plotter(layout, [sheet], output)
-        files = [output] if output.is_file() else sorted(folder.glob(f'{stem}_[0-9][0-9][0-9][0-9].{extension}'))
-        if result.returncode or not files:
-            sys.stderr.write(result.stdout[-2000:] + result.stderr[-4000:])
-            raise SystemExit(f'{name} on {canvas_name}: DesignBot did not write {output.name}.')
-        if extension == 'mp4':
-            add_silence(output)
-        written += files
-    record = {'format': name, 'kind': kind, 'canvas': canvas_name, 'width': canvas['width'],
-              'height': canvas['height'], 'family': family, 'commit': commit(layout.root),
-              'caption': table.get('caption', ''), 'alt': table.get('alt', ''),
-              'files': [path.name for path in written]}
-    (folder / f'{stem}.json').write_text(json.dumps(record, indent=2, ensure_ascii=False) + '\n')
-    return written
+    with TemporaryDirectory(dir=folder, prefix='.render-') as temporary:
+        work = Path(temporary)
+        written = []
+        for extension in [EXTENSION[kind]] + (['pdf'] if kind == 'carousel' else []):
+            output = work / f'{stem}.{extension}'
+            result = run_plotter(layout, [sheet], output, plot_folder=work)
+            files = [output] if output.is_file() else sorted(work.glob(f'{stem}_[0-9][0-9][0-9][0-9].{extension}'))
+            if result.returncode or not files:
+                sys.stderr.write(result.stdout[-2000:] + result.stderr[-4000:])
+                raise SystemExit(f'{name} on {canvas_name}: DesignBot did not write {output.name}.')
+            if extension == 'mp4':
+                add_silence(output)
+            written += files
+        record = {'format': name, 'kind': kind, 'canvas': canvas_name, 'width': canvas['width'],
+                  'height': canvas['height'], 'family': family, 'commit': commit(layout.root),
+                  'caption': table.get('caption', ''), 'alt': table.get('alt', ''),
+                  'files': [path.name for path in written], **provenance}
+        record_path = work / f'{stem}.json'
+        record_path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + '\n')
+        with FileLock(str(layout.root / 'output/.review-index.lock')):
+            for path in [*written, record_path]:
+                path.replace(folder / path.name)
+            for previous in folder.glob(f'{stem}_[0-9][0-9][0-9][0-9].png'):
+                if previous.name not in record['files']:
+                    previous.unlink()
+    return [folder / path.name for path in written]
 
 
 PAGE = """<!doctype html>
@@ -475,25 +508,42 @@ def main(argv=None):
     parser.add_argument('--proof', action='store_true', help='write the print proof, one PDF of A4 pages')
     parser.add_argument('--list', action='store_true', help='list the formats and the canvases, and render nothing')
     parser.add_argument('--copy', metavar='FORMAT', help='copy the default script of a format into the project')
+    parser.add_argument('--as', dest='new_id', metavar='FAMILY-ID', help='copy as a separate family layout')
     args = parser.parse_args(argv)
+    if args.new_id and not args.copy:
+        parser.error('--as requires --copy')
     layout = project.load()
     brand = load_brand(layout)
     if args.copy:
         table = brand['format'].get(args.copy)
         if not table:
             raise SystemExit(f'No format `{args.copy}`. Formats: {", ".join(brand["format"])}.')
-        target = layout.root / MEDIA / table['folder'] / f'{args.copy}.py'
-        if target.is_file():
-            raise SystemExit(f'{target.relative_to(layout.root)} exists already.')
+        family_id = args.new_id or args.copy
+        if args.new_id and (not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', family_id)
+                            or family_id in brand['format'] or table['origin'] == 'family'):
+            parser.error('--as needs an unused family ID and a shared source format')
+        folder = layout.root / MEDIA
+        target = folder / table['folder'] / f'{family_id}.py'
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(table['script'], target)
-        print(f'{target.relative_to(layout.root)}: change it, and `fgtools media {args.copy}` renders your version.')
+        if find_script(folder, family_id):
+            raise SystemExit(f'A family script for {family_id} exists already.')
+        with target.open('xb') as dest:
+            dest.write(table['script'].read_bytes())
+        if args.new_id:
+            try:
+                with (folder / 'formats.toml').open('a', encoding='utf-8') as config:
+                    config.write(f'\n[{family_id}]\nbased_on = {json.dumps(args.copy)}\n')
+            except OSError:
+                target.unlink()
+                raise
+        print(f'{target.relative_to(layout.root)}: change it, and `fgtools media {family_id}` renders your version.')
         return
     todo = [] if args.proof or args.specimen else outputs(brand, args.formats, args.canvas)
     units = project_layout(layout)
     if args.list:
         for name, table in brand.get('format', {}).items():
-            origin = 'script of this project' if table['own'] else 'default script'
+            origin = {'shared': 'default script', 'family': 'script of this project',
+                      'override': 'family override of a default script'}[table['origin']]
             print(f'{name}  {table["kind"]}  {" ".join(table.get("canvases", []))}  ({origin})')
         print(f'pages of the proof  {" ".join(PROOF)}')
         print(f'pages of the specimen  {" ".join(SPECIMEN)}')
@@ -526,6 +576,8 @@ def main(argv=None):
     if args.proof:
         book(layout, brand, job, units, colors, pages(PROOF, args.formats), 'proof', 'output/proof/proof.pdf')
         return
+    from .media_provenance import Inputs
+    inputs = Inputs(layout, brand)
     count, faults = 0, []
     for name, table, canvas_name, canvas in todo:
         sheet, reason = compose(table, job, canvas, units, colors, name, args.lattice)
@@ -537,7 +589,8 @@ def main(argv=None):
             print(f'{name}  {canvas_name}  not written: {len(sheet.faults)} faults')
             continue
         count += 1
-        files = render(layout, name, table, canvas_name, canvas, sheet, type_.family, '_lattice' if args.lattice else '')
+        provenance = inputs.record(table, canvas, sheet.outline_chars)
+        files = render(layout, name, table, canvas_name, canvas, sheet, type_.family, provenance, '_lattice' if args.lattice else '')
         print(f'{name}  {canvas_name}  {files[0].relative_to(layout.root)}' + (f'  (+{len(files) - 1})' if len(files) > 1 else ''))
     index = write_index(layout, brand, type_.family, units)
     print(f'{count} outputs in output/media/.')

@@ -30,3 +30,35 @@ canvases = ["portrait"]
 
 [weight-axis]
 canvases = ["vertical", "portrait", "landscape"]
+
+[type-reel]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "A type specimen moving through large glyphs, a character grid, word samples and the family name."
+
+["001"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "Two posters alternate between the family signature and oversized initials."
+
+["002"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "Three bands carry words across the page in the scripts of the typeface."
+
+["003"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "Horizontal strips slide into register to assemble pairs of letterforms."
+
+["004"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "A large figure rolls into place beside a register of numerals."
+
+["005"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "Layers of the same letterform fan out beneath a single solid impression."
+
+["006"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "A moving nib follows the actual glyph contours before the letter fills with ink."
+
+["007"]
+canvases = ["landscape", "portrait", "vertical"]
+alt = "A type wheel rotates past a fixed needle. Each stop enlarges the selected glyph."
