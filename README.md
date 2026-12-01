@@ -95,7 +95,10 @@ be the top level of its Git repository.
 | `fgtools qa [--checks all\|google-fonts\|fontgarden \| --package DIR]` | Run Fontspector with the Font.Garden profile (the Google Fonts profile plus the Font.Garden checks: em size, grid, vendor ID, license, ink, marks, Arabic joins, Hebrew marks, precomposed letters and STAT weight) and the checks of the project in `sources/fontspector_checks.py`, on the built fonts. `--checks google-fonts` runs only the Google Fonts checks, and `--checks fontgarden` only the Font.Garden checks and the checks of the project. It leaves out the known faults in `[qa.exclude]` of `CONTEXT.md`; `--package` runs every check on a google/fonts package. Reports go to `output/qa/<checks>/`. |
 | `fgtools render "GLYPHS" [--master NAME] [--beside "GLYPHS"] [--base REV] [--out FILE]` | Draw glyphs large in one PNG: the change since `REV` (default `main`), the filled glyph, its points and handles, other glyphs of the project and the same character in each reference font, all at one scale and baseline. Writes to `output/render/`. Under each glyph it sets the glyph in a block of text, sharp and blurred, beside the same block in the reference font with the median color, and gives the color as a number. |
 | `fgtools media [FORMAT ...] [--canvas NAME] [--lattice] [--specimen] [--proof] [--list] [--copy FORMAT]` | Render the specimens and the marketing media of the project: each format on each of its canvases, into `output/media/`, laid out on the lattice of the typeface and checked. `--specimen` writes the print specimen, and `--proof` writes the print proof. See [Specimens and marketing media](#specimens-and-marketing-media). |
-| `fgtools site` | Collect the print specimen, `output/proof/proof.pdf` and the renders of `output/media/` into `output/site/`, with an index page. The CI of a project publishes the folder on GitHub Pages. |
+| `fgtools proofs [PAGES ...]` | Render the four standard Print and Full editions. |
+| `fgtools index` | Refresh the local proof and media index from existing renders. |
+| `fgtools site` | Collect the available proofs, specimens and media into a portable `output/site/` with the same index. |
+| `fgtools workflow-status --template PATH [PROJECT ...]` | Compare project tool pins with the template and report which projects need an update. |
 | `fgtools measure-picture PICTURE [--text CHARACTERS]` | Measure the glyphs in a picture of one line of text, for example a screenshot of another font: width, top, bottom and strokes of each glyph, in cap heights and H stems when the text has an H. |
 | `fgtools edit GLYPH [--master NAME] set-coordinate \| set-sidebearings \| copy` | Change a glyph with a calculated operation: move an edge to a coordinate, set the sidebearings, or copy a donor with a mirror. A second run changes nothing. It marks the glyph purple and refuses a green glyph. |
 | `fgtools check-repository` | Check that every tracked file has a place in the layout of a Font.Garden project, that no file is larger than 500 KB, and that no document names a file or a `make` target that does not exist. |
@@ -134,6 +137,8 @@ runs one module, so `python -m fgtools.status --print` is the same as
 | `fgtools.render_glyphs` | `render` |
 | `fgtools.measure_picture` | `measure-picture` |
 | `fgtools.proofs` | `proofs` |
+| `fgtools.review_index`, `fgtools.review_media` | `index` |
+| `fgtools.workflow_status` | `workflow-status` |
 | `fgtools.site` | `site` |
 | `fgtools.media` | `media` |
 | `fgtools.media_layout` | the lattice, the typesetter and the checks of `media` |
@@ -277,6 +282,39 @@ with captions in the bundled OFL IBM Plex Mono.
 pages. The index opens directly from disk and includes any MP4s already in
 `output/x/`. `fgtools site` collects it with the PDFs, animations, specimen
 and media for publication.
+
+### One index, independent renders
+
+To rebuild a single format, run `fgtools media weight-axis --canvas portrait`
+and then `fgtools index`. The latter writes `output/index.html` using the files
+already on disk. Both commands are available as Make targets in the font project
+template. The page includes completed proof editions, the print specimen, image
+variants, carousel slides and PDFs, marketing videos and X animations. It opens
+directly from disk. `fgtools site` assembles the same page and its assets under
+`output/site/` for publication. Both index and site can run before the first render.
+
+A family may register extra sections at the end of its existing
+`documentation/media/brand.toml`. Paths are relative to `output/`. Give links
+in display order. For a browser proof, include its dependent assets for packaging.
+For example:
+
+```toml
+[[review.sections]]
+title = "Family proofs"
+description = "Reading samples at the width extremes."
+assets = ["proof/widths.ttf"]
+
+[review.sections.links]
+"proof/family/reading.pdf" = "Reading proof"
+"proof/widths.html" = "Width specimen"
+```
+
+Each link appears once its file exists. An asset may also name a directory
+containing a self-contained browser proof. Projects that already publish family
+PDFs at the standard names can place `standard_dir = "proof/standard"` under
+`[review]`; this sets the directory for the standard renderer, index and packaged
+site together. The default is `proof`. The family can keep its original URLs
+and register them as family proofs.
 
 A name after the command selects a part: a format, a kind of format
 (`images`, `carousels` or `videos`), or with `--proof` or `--specimen` a

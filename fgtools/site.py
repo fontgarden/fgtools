@@ -1,99 +1,122 @@
-"""Collect the print proof and the marketing media into one folder for GitHub Pages.
-
-    fgtools site
-
-It copies the available proof suite, optional animations, print specimen and marketing media
-into `output/site/` and writes an index. Older projects can publish their single proof.pdf. The
-CI of a project publishes this folder on GitHub Pages, so that the README and
-other pages can show the pictures and no rendered file is tracked in Git.
-Run `make proof` and `make media` first. The command copies what exists.
-"""
+"""Package the already rendered proofs, specimen and marketing media for GitHub Pages."""
 from __future__ import annotations
 
 import argparse
 import shutil
-from html import escape
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from filelock import FileLock
 
-from fgtools import project, proofs
+from fgtools import project, proofs, review_index
 from fgtools.media import FOLDERS
+from fgtools.review_media import available
 
-PAGE = """<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{name}: proofs and media</title>
-<style>
-  body {{ margin: 0; padding: 32px; background: #1c1c1c; color: #c8c8c8; font: 16px/1.6 system-ui, sans-serif; }}
-  a {{ color: #c8c8c8; }}
-  p {{ color: #9a9a9a; }}
-</style>
-<h1>{name}</h1>
-<p>Rendered from the sources by the CI of the project.</p>
-<ul>
-{links}
-</ul>
-</html>
-"""
+
+def copy_artifact(output, site, relative):
+    """Preserve relative URLs inside registered HTML proofs and their assets."""
+    source = output / relative
+    if not source.resolve().is_relative_to(output.resolve()):
+        return
+    if source.is_dir():
+        for file in source.rglob('*'):
+            parts = file.relative_to(source).parts
+            if any(part.startswith('.') for part in parts):
+                continue
+            if available(file, output):
+                target = site / file.relative_to(output)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target)
+    elif available(source, output):
+        target = site / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+
+
+def collect(layout, output, site, standard_dir, sections):
+    parts = []
+    folder = output / standard_dir
+    legacy = output / 'proof/proof.pdf'
+    books = [folder / filename for filename, _ in proofs.BOOKS]
+    if folder.is_dir():
+        # The standard renderer replaces all four editions under this same lock.
+        with FileLock(str(folder / '.proofs.lock')):
+            present = [p for p in books if available(p, output)]
+            legacy_current = standard_dir == Path('proof') and review_index.legacy_is_current(legacy, books, output)
+            for file in present:
+                copy_artifact(output, site, file.relative_to(output))
+            if present and not legacy_current:
+                parts.append(('proof/index.html', 'Proof editions'))
+    else:
+        legacy_current = standard_dir == Path('proof') and available(legacy, output)
+    print_source = site / standard_dir / 'print-proof.pdf'
+    if legacy_current:
+        copy_artifact(output, site, 'proof/proof.pdf')
+        print_source = site / 'proof/proof.pdf'
+    if print_source.is_file():
+        shutil.copy2(print_source, site / 'proof.pdf')
+        parts.append(('proof.pdf', 'The print proof (PDF)'))
+
+    clips = [p for p in proofs.animations(output) if available(p, output)]
+    for clip in clips:
+        copy_artifact(output, site, clip.relative_to(output))
+    if clips:
+        parts.append(('index.html#x-animations', 'X animations'))
+
+    media = output / 'media'
+    if available(media / 'index.html', output):
+        copy_artifact(output, site, 'media/index.html')
+        parts.append(('media/', 'The marketing media gallery'))
+    for folder_name in FOLDERS:
+        source = media / folder_name
+        # Retain previous media bundles, including files from before render records.
+        for file in source.rglob('*'):
+            if any(part.startswith('.') for part in file.relative_to(source).parts):
+                continue
+            if '_safe-areas' not in file.stem and '_lattice' not in file.stem and available(file, output):
+                copy_artifact(output, site, file.relative_to(output))
+
+    for specimen in sorted((output / 'specimen').glob('*.pdf')):
+        if available(specimen, output):
+            copy_artifact(output, site, specimen.relative_to(output))
+            shutil.copy2(specimen, site / 'specimen.pdf')
+    if (site / 'specimen.pdf').is_file():
+        parts.insert(0, ('specimen.pdf', 'The print specimen (PDF)'))
+    for section in sections:
+        for name in (*section.links, *section.assets):
+            copy_artifact(output, site, name)
+        parts.extend((name, label) for name, label in section.links.items() if (site / name).is_file())
+    review_index.write_pages(layout, site, standard_dir, sections)
+    return parts
 
 
 def build(layout):
-    """Write output/site/ and return the list of the parts that it holds."""
-    site = layout.root / 'output/site'
-    if site.exists():
-        shutil.rmtree(site)
-    site.mkdir(parents=True)
-    parts = []
-    name = str(layout.config.get('familyName') or layout.root.name)
-    folder = layout.root / 'output/proof'
-    legacy = folder / 'proof.pdf'
-    # Old projects publish one proof.pdf. A suite also has its own review page.
-    suite_index = folder / 'index.html'
-    # An older Makefile may still run only 'media --proof' after someone tried the new suite.
-    # Publish the most recent build and keep its print PDF at the existing URL.
-    if (suite_index.is_file() and (not legacy.is_file() or suite_index.stat().st_mtime_ns >= legacy.stat().st_mtime_ns)
-            and all((folder / filename).is_file() for filename, _ in proofs.BOOKS)):
-        with FileLock(str(folder / '.proofs.lock')):
-            target = site / 'proof'
-            target.mkdir()
-            for filename, _ in proofs.BOOKS:
-                shutil.copy(folder / filename, target / filename)
-            clips = proofs.animations(folder.parent)
-            for clip in clips:
-                (site / 'x').mkdir(exist_ok=True)
-                shutil.copy(clip, site / 'x' / clip.name)
-            proofs.write_index(target, name, clips)
-            shutil.copy(target / 'print-proof.pdf', site / 'proof.pdf')
-        parts.append(('proof/index.html', 'Print and Full proofs, with and without the grid'))
-    elif legacy.is_file():
-        shutil.copy(legacy, site / 'proof.pdf')
-    if (site / 'proof.pdf').is_file():
-        parts.append(('proof.pdf', 'The print proof (PDF)'))
-    media = layout.root / 'output/media'
-    if (media / 'index.html').is_file():
-        (site / 'media').mkdir()
-        shutil.copy(media / 'index.html', site / 'media/index.html')
-        for folder in FOLDERS:      # only the folders of the three kinds: no build files, no old renders
-            if (media / folder).is_dir():
-                shutil.copytree(media / folder, site / 'media' / folder, ignore=shutil.ignore_patterns('*_safe-areas*'))
-        parts.append(('media/', 'The marketing media: every format on each of its canvases'))
-    for specimen in sorted((layout.root / 'output/specimen').glob('*.pdf')):
-        shutil.copy(specimen, site / 'specimen.pdf')
-        parts.insert(0, ('specimen.pdf', 'The print specimen (PDF)'))
-    links = '\n'.join(f'  <li><a href="{escape(path)}">{escape(text)}</a></li>' for path, text in parts)
-    (site / 'index.html').write_text(PAGE.format(name=escape(str(name)), links=links))
+    """Produce a portable site. A failed collection leaves the existing site intact."""
+    output = layout.root / 'output'
+    standard_dir, sections = review_index.configuration(layout)
+    output.mkdir(exist_ok=True, parents=True)
+    with FileLock(str(output / '.site.lock')), TemporaryDirectory(dir=output) as temporary:
+        staging = Path(temporary) / 'site'
+        staging.mkdir()
+        parts = collect(layout, output, staging, standard_dir, sections)
+        target = output / 'site'
+        previous = Path(temporary) / 'previous'
+        if target.exists():
+            target.replace(previous)
+        try:
+            staging.replace(target)
+        except OSError:
+            if previous.exists():
+                previous.replace(target)
+            raise
     return parts
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='fgtools site', description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(prog='fgtools site', description=__doc__)
     parser.parse_args(argv)
     layout = project.load()
-    parts = build(layout)
-    if not parts:
-        print('output/site/ has only the index: run `make proof` and `make media` first.')
-    for path, text in parts:
+    for path, text in build(layout):
         print(f'output/site/{path}  {text}')
     project.show(layout.root / 'output/site/index.html')
 

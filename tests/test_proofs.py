@@ -52,6 +52,21 @@ class Proofs(TestCase):
         self.assertNotEqual(self.editions['print-proof.pdf'][0].colors['ground'],
                             self.editions['full-proof.pdf'][0].colors['ground'])
 
+    def test_reserved_standard_folder_preserves_family_editions_and_x_links(self):
+        brand = self.root / media.MEDIA / 'brand.toml'
+        brand.parent.mkdir(parents=True)
+        brand.write_text('[review]\nstandard_dir = "proof/standard"')
+        previous = self.root / 'output/proof/print-proof.pdf'
+        previous.parent.mkdir(parents=True)
+        previous.write_bytes(b'family proof')
+        movie = self.root / 'output/x/Title #1.mp4'
+        movie.parent.mkdir()
+        movie.write_bytes(b'animation')
+        index = self.draw()
+        self.assertEqual(index.parent, previous.parent / 'standard')
+        self.assertEqual(previous.read_bytes(), b'family proof')
+        self.assertIn('href="../../x/Title%20%231.mp4"', index.read_text())
+
     def test_long_diagnostic_header_fields_fit_even_in_a_partial_font(self):
         self.draw(['character-set'])
         sheet = self.editions['full-proof.pdf'][-1]
@@ -98,7 +113,8 @@ class Proofs(TestCase):
         self.assertIn('specimen.pdf', parts)
         output = self.root / 'output/site'
         proof = (output / 'proof/index.html').read_text()
-        self.assertIn('../x/One%20%231.mp4', proof)
+        self.assertIn('<base href="../">', proof)
+        self.assertIn('href="x/One%20%231.mp4"', proof)
         self.assertEqual((output / 'x' / movie.name).read_bytes(), movie.read_bytes())
         self.assertEqual((output / 'proof.pdf').read_bytes(), (output / 'proof/print-proof.pdf').read_bytes())
         self.assertFalse((output / 'proof/.proofs.lock').exists())

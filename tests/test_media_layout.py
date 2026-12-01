@@ -83,6 +83,17 @@ class Typesetting(unittest.TestCase):
         font.avoid = {'D'}
         self.assertEqual(font.fit(['ABCD', 'AB'], 256, 128, least=0), 'AB')
 
+    def test_rtl_paragraph_wraps_and_aligns_letters_with_overhanging_ink(self):
+        # Hebrew letter with a 250-unit advance and 400 units of visible ink.
+        face = media_layout.Type(font_file('א ', advance=250), 'A A', 400, 400, 1000, 0.75, 0.5, -0.25)
+        sheet = media_layout.Sheet(media_layout.lattice(media.canvases()['page']), face)
+        self.assertEqual(face.lines('א א', 50, 64), ['א', 'א'])
+        sheet.page()
+        sheet.paragraph('א', sheet.cols - 1, 0, 1, 64, 64)
+        self.assertFalse(sheet.faults)
+        origin = sheet.pages[0]['items'][0][1]
+        self.assertAlmostEqual(origin + face.measure('א', size=64)[2] * 64, sheet.x(sheet.cols))
+
     def test_a_paragraph_is_broken_at_the_measure(self):
         font = type_with('AB ')
         lines = font.lines('AB AB AB AB AB AB', 200, 64)                 # a character is 32 pixels wide

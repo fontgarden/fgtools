@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from copy import copy
 from html import escape
+from os.path import relpath
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
@@ -137,13 +138,26 @@ def animations(output):
     return sorted(path for path in (output / 'x').glob('*.mp4') if path.is_file())
 
 
-def write_index(folder, family, clips):
+def standard_dir(review, output):
+    """Standard PDFs default to proof/. Families may reserve that directory for older URLs."""
+    name = review.get('standard_dir', 'proof')
+    if not isinstance(name, str):
+        raise project.ProjectError('review.standard_dir must be an output-relative directory')
+    path = Path(name)
+    if (not path.parts or path.parts[0] != 'proof' or path.as_posix() != name or
+            any(part.startswith('.') for part in path.parts) or
+            not (output / path).resolve().is_relative_to(output.resolve())):
+        raise project.ProjectError('review.standard_dir must be proof or a directory inside proof/')
+    return path
+
+
+def write_index(folder, family, clips, *, destination=None):
     def link(href, title):
         return f'<a href="{escape(quote(href))}">{escape(title)}</a>'
     links = [link(filename, title) for filename, title in BOOKS]
     groups = ['<h2>Print</h2>', *links[:2], '<h2>Full</h2>', *links[2:]]
     if clips:
-        groups.extend(['<h2>Animations</h2>', *(link('../x/' + path.name, path.stem) for path in clips)])
+        groups.extend(['<h2>Animations</h2>', *(link(relpath(path, destination or folder), path.stem) for path in clips)])
     (folder / 'index.html').write_text(f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(family)} proofs</title>
@@ -180,7 +194,8 @@ def build(layout, page_names=()):
             raise SystemExit('Proof layout faults:\n  ' + '\n  '.join(sheet.faults))
         else:
             (print_sheets if name == 'reading' else details).append(sheet)
-    folder = layout.root / 'output/proof'
+    output_root = layout.root / 'output'
+    folder = output_root / standard_dir(brand.get('review', {}), output_root)
     folder.mkdir(parents=True, exist_ok=True)
     with FileLock(str(folder / '.proofs.lock')), TemporaryDirectory(dir=folder) as temporary:
         work = Path(temporary)
@@ -193,7 +208,7 @@ def build(layout, page_names=()):
             if result.returncode or not output.is_file():
                 raise SystemExit(f'DesignBot did not write {title}.\n{result.stdout[-1500:]}{result.stderr[-3000:]}')
             print(f'{filename}  {sum(len(sheet.pages) for sheet in sheets)} pages', flush=True)
-        write_index(work, job.family, animations(folder.parent))
+        write_index(work, job.family, animations(output_root), destination=folder)
         for filename in [*(name for name, _ in BOOKS), 'index.html']:
             (work / filename).replace(folder / filename)
     return folder / 'index.html'

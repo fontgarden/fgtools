@@ -212,11 +212,17 @@ class Type:
     def lines(self, text, measure, size, weight=None):
         """The paragraph in lines not wider than the measure (pixels), ragged right, without a last
         line shorter than half the measure where a narrower setting avoids it."""
+        rtl = self.right_to_left(text)
+
+        def width(line):
+            advance, left, right = self.measure(line, weight, size=size)
+            return (max(advance, right) - min(0, left) if rtl else advance) * size
+
         def broken(limit):
             found, line = [], ''
             for word in text.split():
                 trial = f'{line} {word}'.strip()
-                if line and self.measure(trial, weight, size=size)[0] * size > limit:
+                if line and width(trial) > limit:
                     found.append(line)
                     line = word
                 else:
@@ -225,7 +231,7 @@ class Type:
 
         result = broken(measure)
         for step in range(1, 13):
-            if len(result) < 2 or self.measure(result[-1], weight, size=size)[0] * size >= measure / 2:
+            if len(result) < 2 or width(result[-1]) >= measure / 2:
                 break
             trial = broken(measure - 16 * step)
             if len(trial) == len(result):
@@ -342,8 +348,12 @@ class Sheet:
             return 0
         right = self.type.right_to_left(text)
         for index, line in enumerate(lines):
+            overhang = False
+            if right:
+                advance, _, ink_right = self.type.measure(line, weight, size=size)
+                overhang = ink_right > advance
             self.text(line, col + cols if right else col, row, size, weight, color,
-                      flush='right' if right else 'left', drop=drop + index * leading)
+                      optical=overhang, flush='right' if right else 'left', drop=drop + index * leading)
         return -(-(drop + (len(lines) - 1) * leading + size) // module)
 
     def header(self, *fields, row=0):
